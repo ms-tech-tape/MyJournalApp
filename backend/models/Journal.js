@@ -1,3 +1,4 @@
+
 import mongoose from "mongoose";
 
 const journalSchema = new mongoose.Schema(
@@ -21,6 +22,13 @@ const journalSchema = new mongoose.Schema(
     date: {
       type: Date,
       default: Date.now,
+    },
+
+    // Owner of this journal entry
+    user: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      required: true,
     },
   },
   {

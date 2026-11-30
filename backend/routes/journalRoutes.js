@@ -9,7 +9,12 @@ import {
   deleteJournal,
 } from "../controllers/journalController.js";
 
+import authMiddleware from "../middleware/authMiddleware.js";
+
 const router = express.Router();
+
+// Protect all journal routes
+router.use(authMiddleware);
 
 // Create a journal entry
 router.post("/", createJournal);
