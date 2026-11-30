@@ -1,5 +1,8 @@
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import Auth from "./Auth";
+import { apiRequest } from "./api";
+
 import {
   BookHeart,
   BookOpen,
@@ -24,35 +27,38 @@ import {
 
 import "./App.css";
 
-const initialEntries = [
-  {
-    id: 1,
-    title: "A beautiful beginning",
-    content: "Today I decided to start writing my thoughts...",
-    mood: "Happy",
-    date: "November 29, 2026",
+function formatEntries(entries) {
+  return entries.map((entry) => ({
+    id: entry._id,
+    title: entry.title,
+    content: entry.content,
+    mood: entry.mood,
+    date: new Date(entry.date).toLocaleDateString("en-US", {
+      month: "long",
+      day: "numeric",
+      year: "numeric",
+    }),
     color: "lavender",
-  },
-  {
-    id: 2,
-    title: "Little things matter",
-    content: "Sometimes the smallest moments bring the biggest happiness...",
-    mood: "Grateful",
-    date: "November 28, 2026",
-    color: "peach",
-  },
-  {
-    id: 3,
-    title: "Learning and growing",
-    content: "Every day is a new opportunity to become better...",
-    mood: "Motivated",
-    date: "November 27, 2026",
-    color: "blue",
-  },
-];
+  }));
+}
 
 function App() {
-  const [entries, setEntries] = useState(initialEntries);
+  // Authentication
+  const [user, setUser] = useState(() => {
+    try {
+      const savedUser = localStorage.getItem("journalUser");
+      return savedUser ? JSON.parse(savedUser) : null;
+    } catch {
+      return null;
+    }
+  });
+
+  // Journal entries
+  const [entries, setEntries] = useState([]);
+  const [loadingEntries, setLoadingEntries] = useState(false);
+  const [apiError, setApiError] = useState("");
+
+  // Dashboard states
   const [search, setSearch] = useState("");
   const [showEditor, setShowEditor] = useState(false);
   const [editingEntry, setEditingEntry] = useState(null);
@@ -60,10 +66,43 @@ function App() {
   const [mobileMenu, setMobileMenu] = useState(false);
   const [darkMode, setDarkMode] = useState(false);
 
+  // Journal editor states
   const [title, setTitle] = useState("");
   const [content, setContent] = useState("");
   const [mood, setMood] = useState("Happy");
 
+  // Load entries from MongoDB through the backend
+  useEffect(() => {
+    if (!user) {
+      setEntries([]);
+      return;
+    }
+
+    async function loadEntries() {
+      setLoadingEntries(true);
+      setApiError("");
+
+      try {
+        const result = await apiRequest("/api/journals");
+
+        setEntries(formatEntries(result.data || []));
+      } catch (error) {
+        setApiError(error.message || "Unable to load journal entries.");
+      } finally {
+        setLoadingEntries(false);
+      }
+    }
+
+    loadEntries();
+  }, [user]);
+
+  // Refresh entries after create, edit or delete
+  async function refreshEntries() {
+    const result = await apiRequest("/api/journals");
+    setEntries(formatEntries(result.data || []));
+  }
+
+  // Search entries
   const filteredEntries = useMemo(() => {
     return entries.filter((entry) =>
       `${entry.title} ${entry.content}`
@@ -72,65 +111,98 @@ function App() {
     );
   }, [entries, search]);
 
+  // Authentication screen
+  if (!user) {
+    return <Auth onLogin={setUser} />;
+  }
+
+  // Open new journal entry
   function openNewEntry() {
     setEditingEntry(null);
     setTitle("");
     setContent("");
     setMood("Happy");
+    setApiError("");
     setShowEditor(true);
   }
 
+  // Open existing journal entry
   function openEditEntry(entry) {
     setEditingEntry(entry);
     setTitle(entry.title);
     setContent(entry.content);
     setMood(entry.mood);
+    setApiError("");
     setShowEditor(true);
   }
 
-  function saveEntry(event) {
+  // Create or update journal entry
+  async function saveEntry(event) {
     event.preventDefault();
 
     if (!title.trim() || !content.trim()) {
       return;
     }
 
-    if (editingEntry) {
-      setEntries((current) =>
-        current.map((entry) =>
-          entry.id === editingEntry.id
-            ? { ...entry, title, content, mood }
-            : entry
-        )
-      );
-    } else {
-      const newEntry = {
-        id: Date.now(),
-        title,
-        content,
-        mood,
-        date: new Date().toLocaleDateString("en-US", {
-          month: "long",
-          day: "numeric",
-          year: "numeric",
+    setApiError("");
+
+    try {
+      const endpoint = editingEntry
+        ? `/api/journals/${editingEntry.id}`
+        : "/api/journals";
+
+      const method = editingEntry ? "PUT" : "POST";
+
+      await apiRequest(endpoint, {
+        method,
+        body: JSON.stringify({
+          title: title.trim(),
+          content: content.trim(),
+          mood,
         }),
-        color: "lavender",
-      };
+      });
 
-      setEntries((current) => [newEntry, ...current]);
+      await refreshEntries();
+
+      setShowEditor(false);
+      setEditingEntry(null);
+      setTitle("");
+      setContent("");
+      setMood("Happy");
+    } catch (error) {
+      setApiError(error.message || "Unable to save your journal entry.");
     }
-
-    setShowEditor(false);
   }
 
-  function deleteEntry(id) {
+  // Delete journal entry
+  async function deleteEntry(id) {
     const confirmed = window.confirm("Delete this journal entry?");
 
-    if (confirmed) {
-      setEntries((current) =>
-        current.filter((entry) => entry.id !== id)
-      );
+    if (!confirmed) return;
+
+    setApiError("");
+
+    try {
+      await apiRequest(`/api/journals/${id}`, {
+        method: "DELETE",
+      });
+
+      await refreshEntries();
+    } catch (error) {
+      setApiError(error.message || "Unable to delete this entry.");
     }
+  }
+
+  // Logout
+  function handleLogout() {
+    localStorage.removeItem("journalToken");
+    localStorage.removeItem("journalUser");
+
+    setUser(null);
+    setEntries([]);
+    setSearch("");
+    setActiveNav("Home");
+    setShowEditor(false);
   }
 
   const navigation = [
@@ -147,7 +219,9 @@ function App() {
           <div className="brand-icon">
             <BookHeart size={23} />
           </div>
+
           <span>My Journal</span>
+
           <button
             className="mobile-close"
             onClick={() => setMobileMenu(false)}
@@ -184,7 +258,10 @@ function App() {
         <div className="sidebar-bottom">
           <div className="sidebar-label">PREFERENCES</div>
 
-          <button className="nav-item" onClick={() => setDarkMode(!darkMode)}>
+          <button
+            className="nav-item"
+            onClick={() => setDarkMode(!darkMode)}
+          >
             {darkMode ? <Sun size={19} /> : <Moon size={19} />}
             <span>{darkMode ? "Light Mode" : "Dark Mode"}</span>
           </button>
@@ -200,12 +277,24 @@ function App() {
           </button>
 
           <div className="profile">
-            <div className="avatar">M</div>
+            <div className="avatar">
+              {(user.name || "M").charAt(0).toUpperCase()}
+            </div>
+
             <div className="profile-info">
-              <strong>My Profile</strong>
+              <strong>{user.name || "My Profile"}</strong>
               <span>Journal Writer</span>
             </div>
-            <LogOut size={18} className="logout-icon" />
+
+            <button
+              type="button"
+              className="logout-button"
+              onClick={handleLogout}
+              title="Logout"
+              aria-label="Logout"
+            >
+              <LogOut size={18} />
+            </button>
           </div>
         </div>
       </aside>
@@ -235,9 +324,12 @@ function App() {
           <div className="topbar-right">
             <div className="cloud-status">
               <Cloud size={17} />
-              <span>Local workspace</span>
+              <span>Cloud workspace</span>
             </div>
-            <div className="avatar small-avatar">M</div>
+
+            <div className="avatar small-avatar">
+              {(user.name || "M").charAt(0).toUpperCase()}
+            </div>
           </div>
         </header>
 
@@ -246,6 +338,7 @@ function App() {
             <div>
               <div className="date-label">
                 <CalendarDays size={15} />
+
                 {new Date().toLocaleDateString("en-US", {
                   weekday: "long",
                   month: "long",
@@ -255,7 +348,7 @@ function App() {
               </div>
 
               <h1>
-                Welcome back, <span>Writer!</span>
+                Welcome back, <span>{user.name || "Writer"}!</span>
               </h1>
 
               <p>
@@ -274,6 +367,7 @@ function App() {
             <div className="quote-icon">
               <Sparkles size={21} />
             </div>
+
             <div>
               <p>
                 "Your journal is a safe place where your thoughts can bloom."
@@ -287,6 +381,7 @@ function App() {
               <div className="stat-icon purple">
                 <BookOpen size={21} />
               </div>
+
               <div>
                 <span>Total Entries</span>
                 <h2>{entries.length}</h2>
@@ -297,9 +392,20 @@ function App() {
               <div className="stat-icon pink">
                 <CalendarDays size={21} />
               </div>
+
               <div>
                 <span>This Month</span>
-                <h2>{entries.length}</h2>
+                <h2>
+                  {entries.filter((entry) => {
+                    const entryDate = new Date(entry.date);
+                    const today = new Date();
+
+                    return (
+                      entryDate.getMonth() === today.getMonth() &&
+                      entryDate.getFullYear() === today.getFullYear()
+                    );
+                  }).length}
+                </h2>
               </div>
             </div>
 
@@ -307,9 +413,14 @@ function App() {
               <div className="stat-icon peach">
                 <Heart size={21} />
               </div>
+
               <div>
                 <span>Favorite Mood</span>
-                <h2 className="mood-stat">Happy ✨</h2>
+                <h2 className="mood-stat">
+                  {entries.length > 0
+                    ? entries[0].mood
+                    : "No entries yet"}
+                </h2>
               </div>
             </div>
           </section>
@@ -322,10 +433,14 @@ function App() {
                     ? "Recent Entries"
                     : activeNav}
                 </h2>
+
                 <p>Your personal collection of memories and thoughts.</p>
               </div>
 
-              <button className="new-entry-button" onClick={openNewEntry}>
+              <button
+                className="new-entry-button"
+                onClick={openNewEntry}
+              >
                 <Plus size={19} />
                 New Entry
               </button>
@@ -334,6 +449,7 @@ function App() {
             <div className="entries-toolbar">
               <div className="search-box">
                 <Search size={18} />
+
                 <input
                   type="text"
                   placeholder="Search your memories..."
@@ -347,54 +463,86 @@ function App() {
               </span>
             </div>
 
-            <div className="entries-grid">
-              {filteredEntries.map((entry) => (
-                <article
-                  className={`entry-card ${entry.color}`}
-                  key={entry.id}
-                >
-                  <div className="entry-card-top">
-                    <span className="entry-mood">{entry.mood}</span>
+            {loadingEntries && (
+              <p>Loading your journal entries...</p>
+            )}
+
+            {apiError && (
+              <p role="alert" style={{ color: "red" }}>
+                {apiError}
+              </p>
+            )}
+
+            {!loadingEntries && !apiError && (
+              <>
+                <div className="entries-grid">
+                  {filteredEntries.map((entry) => (
+                    <article
+                      className={`entry-card ${entry.color}`}
+                      key={entry.id}
+                    >
+                      <div className="entry-card-top">
+                        <span className="entry-mood">
+                          {entry.mood}
+                        </span>
+
+                        <button
+                          className="delete-button"
+                          onClick={() => deleteEntry(entry.id)}
+                          aria-label="Delete entry"
+                        >
+                          <Trash2 size={17} />
+                        </button>
+                      </div>
+
+                      <button
+                        className="entry-content"
+                        onClick={() => openEditEntry(entry)}
+                      >
+                        <h3>{entry.title}</h3>
+                        <p>{entry.content}</p>
+                      </button>
+
+                      <div className="entry-footer">
+                        <span>{entry.date}</span>
+
+                        <button
+                          className="read-button"
+                          onClick={() => openEditEntry(entry)}
+                        >
+                          Read more <ChevronRight size={15} />
+                        </button>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+
+                {filteredEntries.length === 0 && (
+                  <div className="empty-state">
+                    <BookHeart size={40} />
+
+                    <h3>
+                      {search
+                        ? "No entries found"
+                        : "Your journal is waiting"}
+                    </h3>
+
+                    <p>
+                      {search
+                        ? "Try another search or create a new journal entry."
+                        : "Start writing your first memory today."}
+                    </p>
 
                     <button
-                      className="delete-button"
-                      onClick={() => deleteEntry(entry.id)}
-                      aria-label="Delete entry"
+                      className="new-entry-button"
+                      onClick={openNewEntry}
                     >
-                      <Trash2 size={17} />
+                      <Plus size={18} />
+                      Write an Entry
                     </button>
                   </div>
-
-                  <button
-                    className="entry-content"
-                    onClick={() => openEditEntry(entry)}
-                  >
-                    <h3>{entry.title}</h3>
-                    <p>{entry.content}</p>
-                  </button>
-
-                  <div className="entry-footer">
-                    <span>{entry.date}</span>
-                    <button
-                      className="read-button"
-                      onClick={() => openEditEntry(entry)}
-                    >
-                      Read more <ChevronRight size={15} />
-                    </button>
-                  </div>
-                </article>
-              ))}
-            </div>
-
-            {filteredEntries.length === 0 && (
-              <div className="empty-state">
-                <BookHeart size={40} />
-                <h3>No entries found</h3>
-                <p>Try another search or create a new journal entry.</p>
-                <button className="new-entry-button" onClick={openNewEntry}>
-                  <Plus size={18} /> Write an Entry
-                </button>
-              </div>
+                )}
+              </>
             )}
           </section>
         </div>
@@ -405,7 +553,10 @@ function App() {
       </main>
 
       {showEditor && (
-        <div className="modal-overlay" onClick={() => setShowEditor(false)}>
+        <div
+          className="modal-overlay"
+          onClick={() => setShowEditor(false)}
+        >
           <form
             className="editor-modal"
             onSubmit={saveEntry}
@@ -413,9 +564,14 @@ function App() {
           >
             <div className="modal-header">
               <div>
-                <span className="modal-eyebrow">YOUR PERSONAL SPACE</span>
+                <span className="modal-eyebrow">
+                  YOUR PERSONAL SPACE
+                </span>
+
                 <h2>
-                  {editingEntry ? "Edit your entry" : "New Journal Entry"}
+                  {editingEntry
+                    ? "Edit your entry"
+                    : "New Journal Entry"}
                 </h2>
               </div>
 
@@ -430,6 +586,7 @@ function App() {
             </div>
 
             <label htmlFor="entry-title">Title</label>
+
             <input
               id="entry-title"
               type="text"
@@ -439,7 +596,10 @@ function App() {
               required
             />
 
-            <label htmlFor="entry-mood">How are you feeling?</label>
+            <label htmlFor="entry-mood">
+              How are you feeling?
+            </label>
+
             <select
               id="entry-mood"
               value={mood}
@@ -454,6 +614,7 @@ function App() {
             </select>
 
             <label htmlFor="entry-content">Your thoughts</label>
+
             <textarea
               id="entry-content"
               placeholder="Start writing your thoughts here..."
@@ -462,6 +623,12 @@ function App() {
               rows="7"
               required
             />
+
+            {apiError && (
+              <p role="alert" style={{ color: "red" }}>
+                {apiError}
+              </p>
+            )}
 
             <div className="modal-actions">
               <button
@@ -472,7 +639,10 @@ function App() {
                 Cancel
               </button>
 
-              <button type="submit" className="new-entry-button">
+              <button
+                type="submit"
+                className="new-entry-button"
+              >
                 <PenLine size={17} />
                 Save Entry
               </button>
