@@ -1,5 +1,5 @@
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Auth from "./Auth";
 import { apiRequest } from "./api";
 
@@ -71,6 +71,14 @@ function App() {
   const [content, setContent] = useState("");
   const [mood, setMood] = useState("Happy");
 
+  // Prevent duplicate saves
+  const [isSaving, setIsSaving] = useState(false);
+  const saveLockRef = useRef(false);
+
+  // Track entries currently being deleted
+  const [deletingIds, setDeletingIds] = useState(() => new Set());
+  const deletingIdsRef = useRef(new Set());
+
   // Load entries from MongoDB through the backend
   useEffect(() => {
     if (!user) {
@@ -96,7 +104,7 @@ function App() {
     loadEntries();
   }, [user]);
 
-  // Refresh entries after create, edit or delete
+  // Refresh entries after create or edit
   async function refreshEntries() {
     const result = await apiRequest("/api/journals");
     setEntries(formatEntries(result.data || []));
@@ -144,6 +152,13 @@ function App() {
       return;
     }
 
+    // Stop repeated submissions immediately
+    if (saveLockRef.current) {
+      return;
+    }
+
+    saveLockRef.current = true;
+    setIsSaving(true);
     setApiError("");
 
     try {
@@ -171,14 +186,31 @@ function App() {
       setMood("Happy");
     } catch (error) {
       setApiError(error.message || "Unable to save your journal entry.");
+    } finally {
+      saveLockRef.current = false;
+      setIsSaving(false);
     }
   }
 
   // Delete journal entry
   async function deleteEntry(id) {
+    // Prevent repeated deletion of the same entry
+    if (deletingIdsRef.current.has(id)) {
+      return;
+    }
+
     const confirmed = window.confirm("Delete this journal entry?");
 
     if (!confirmed) return;
+
+    // Lock this entry immediately
+    deletingIdsRef.current.add(id);
+
+    setDeletingIds((current) => {
+      const updated = new Set(current);
+      updated.add(id);
+      return updated;
+    });
 
     setApiError("");
 
@@ -187,9 +219,21 @@ function App() {
         method: "DELETE",
       });
 
-      await refreshEntries();
+      // Remove the entry only after server confirms deletion
+      setEntries((current) =>
+        current.filter((entry) => entry.id !== id)
+      );
     } catch (error) {
       setApiError(error.message || "Unable to delete this entry.");
+    } finally {
+      // Release the deletion lock
+      deletingIdsRef.current.delete(id);
+
+      setDeletingIds((current) => {
+        const updated = new Set(current);
+        updated.delete(id);
+        return updated;
+      });
     }
   }
 
@@ -489,6 +533,7 @@ function App() {
                         <button
                           className="delete-button"
                           onClick={() => deleteEntry(entry.id)}
+                          disabled={deletingIds.has(entry.id)}
                           aria-label="Delete entry"
                         >
                           <Trash2 size={17} />
@@ -555,7 +600,9 @@ function App() {
       {showEditor && (
         <div
           className="modal-overlay"
-          onClick={() => setShowEditor(false)}
+          onClick={() => {
+            if (!isSaving) setShowEditor(false);
+          }}
         >
           <form
             className="editor-modal"
@@ -579,6 +626,7 @@ function App() {
                 type="button"
                 className="close-button"
                 onClick={() => setShowEditor(false)}
+                disabled={isSaving}
                 aria-label="Close editor"
               >
                 <X size={21} />
@@ -635,6 +683,7 @@ function App() {
                 type="button"
                 className="cancel-button"
                 onClick={() => setShowEditor(false)}
+                disabled={isSaving}
               >
                 Cancel
               </button>
@@ -642,9 +691,10 @@ function App() {
               <button
                 type="submit"
                 className="new-entry-button"
+                disabled={isSaving}
               >
                 <PenLine size={17} />
-                Save Entry
+                {isSaving ? "Saving..." : "Save Entry"}
               </button>
             </div>
           </form>
