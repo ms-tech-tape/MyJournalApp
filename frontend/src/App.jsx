@@ -4,6 +4,12 @@ import Auth from "./Auth";
 import { apiRequest } from "./api";
 
 import {
+  getLocalEntries,
+  saveLocalEntry,
+  deleteLocalEntry,
+} from "./db/journalDatabase";
+
+import {
   BookHeart,
   BookOpen,
   CalendarDays,
@@ -27,9 +33,10 @@ import {
 
 import "./App.css";
 
+// Convert server or locally cached entries into the dashboard format.
 function formatEntries(entries) {
   return entries.map((entry) => ({
-    id: entry._id,
+    id: entry.serverId || entry._id || entry.id,
     title: entry.title,
     content: entry.content,
     mood: entry.mood,
@@ -40,6 +47,50 @@ function formatEntries(entries) {
     }),
     color: "lavender",
   }));
+}
+
+// Convert a MongoDB entry into our IndexedDB format.
+function prepareLocalEntry(entry, userId) {
+  return {
+    id: `server:${entry._id}`,
+    serverId: String(entry._id),
+    userId: String(userId),
+    title: entry.title,
+    content: entry.content,
+    mood: entry.mood,
+    date: entry.date,
+    syncStatus: "synced",
+  };
+}
+
+// Save server entries locally and remove outdated synced cache entries.
+async function cacheServerEntries(serverEntries, userId) {
+  const existingEntries = await getLocalEntries(userId);
+
+  const serverIds = new Set(
+    serverEntries.map((entry) => String(entry._id))
+  );
+
+  // Remove old synced entries that no longer exist on the server.
+  // Pending local entries are deliberately preserved.
+  for (const entry of existingEntries) {
+    if (
+      entry.syncStatus === "synced" &&
+      entry.serverId &&
+      !serverIds.has(String(entry.serverId))
+    ) {
+      await deleteLocalEntry(userId, entry.id);
+    }
+  }
+
+  // Save the latest server entries into IndexedDB.
+  await Promise.all(
+    serverEntries.map((entry) =>
+      saveLocalEntry(prepareLocalEntry(entry, userId))
+    )
+  );
+
+  return getLocalEntries(userId);
 }
 
 function App() {
@@ -57,6 +108,7 @@ function App() {
   const [entries, setEntries] = useState([]);
   const [loadingEntries, setLoadingEntries] = useState(false);
   const [apiError, setApiError] = useState("");
+  const [connectionNotice, setConnectionNotice] = useState("");
 
   // Dashboard states
   const [search, setSearch] = useState("");
@@ -76,38 +128,96 @@ function App() {
   const saveLockRef = useRef(false);
 
   // Track entries currently being deleted
-  const [deletingIds, setDeletingIds] = useState(() => new Set());
+  const [deletingIds, setDeletingIds] = useState(new Set());
   const deletingIdsRef = useRef(new Set());
 
-  // Load entries from MongoDB through the backend
+  // Load cached entries first, then refresh from MongoDB.
   useEffect(() => {
-    if (!user) {
+    if (!user?.id) {
       setEntries([]);
       return;
     }
 
+    let cancelled = false;
+
     async function loadEntries() {
       setLoadingEntries(true);
       setApiError("");
+      setConnectionNotice("");
 
       try {
-        const result = await apiRequest("/api/journals");
+        // Step 1: Load this user's local entries immediately.
+        const localEntries = await getLocalEntries(user.id);
 
-        setEntries(formatEntries(result.data || []));
+        if (cancelled) return;
+
+        setEntries(formatEntries(localEntries));
+
+        // Step 2: Try to refresh entries from the backend.
+        try {
+          const result = await apiRequest("/api/journals");
+
+          const serverEntries = result.data || [];
+
+          // Step 3: Cache the latest server entries.
+          const updatedLocalEntries = await cacheServerEntries(
+            serverEntries,
+            user.id
+          );
+
+          if (cancelled) return;
+
+          setEntries(formatEntries(updatedLocalEntries));
+          setConnectionNotice("");
+        } catch (error) {
+          if (cancelled) return;
+
+          console.error("Unable to refresh journal entries:", error);
+
+          if (localEntries.length > 0) {
+            setConnectionNotice(
+              "You're viewing saved entries. Connect to the internet to refresh your journal."
+            );
+          } else {
+            setApiError(
+              "Unable to load journal entries. Please check your internet connection."
+            );
+          }
+        }
       } catch (error) {
-        setApiError(error.message || "Unable to load journal entries.");
+        if (cancelled) return;
+
+        console.error("Unable to access local journal storage:", error);
+
+        setApiError(
+          "Unable to access your local journal storage."
+        );
       } finally {
-        setLoadingEntries(false);
+        if (!cancelled) {
+          setLoadingEntries(false);
+        }
       }
     }
 
     loadEntries();
+
+    return () => {
+      cancelled = true;
+    };
   }, [user]);
 
-  // Refresh entries after create or edit
+  // Refresh entries after creating or editing an entry.
   async function refreshEntries() {
     const result = await apiRequest("/api/journals");
-    setEntries(formatEntries(result.data || []));
+    const serverEntries = result.data || [];
+
+    const updatedLocalEntries = await cacheServerEntries(
+      serverEntries,
+      user.id
+    );
+
+    setEntries(formatEntries(updatedLocalEntries));
+    setConnectionNotice("");
   }
 
   // Search entries
@@ -152,7 +262,6 @@ function App() {
       return;
     }
 
-    // Stop repeated submissions immediately
     if (saveLockRef.current) {
       return;
     }
@@ -177,13 +286,19 @@ function App() {
         }),
       });
 
-      await refreshEntries();
-
       setShowEditor(false);
       setEditingEntry(null);
       setTitle("");
       setContent("");
       setMood("Happy");
+
+      // Refresh server data and update IndexedDB.
+      refreshEntries().catch((error) => {
+        console.error("Unable to refresh journal entries:", error);
+        setConnectionNotice(
+          "Your server response was successful, but the local cache could not be refreshed."
+        );
+      });
     } catch (error) {
       setApiError(error.message || "Unable to save your journal entry.");
     } finally {
@@ -194,7 +309,6 @@ function App() {
 
   // Delete journal entry
   async function deleteEntry(id) {
-    // Prevent repeated deletion of the same entry
     if (deletingIdsRef.current.has(id)) {
       return;
     }
@@ -203,7 +317,6 @@ function App() {
 
     if (!confirmed) return;
 
-    // Lock this entry immediately
     deletingIdsRef.current.add(id);
 
     setDeletingIds((current) => {
@@ -219,14 +332,16 @@ function App() {
         method: "DELETE",
       });
 
-      // Remove the entry only after server confirms deletion
+      // Remove from React state after server confirms deletion.
       setEntries((current) =>
         current.filter((entry) => entry.id !== id)
       );
+
+      // Remove the corresponding cached entry.
+      await deleteLocalEntry(user.id, `server:${id}`);
     } catch (error) {
       setApiError(error.message || "Unable to delete this entry.");
     } finally {
-      // Release the deletion lock
       deletingIdsRef.current.delete(id);
 
       setDeletingIds((current) => {
@@ -247,6 +362,8 @@ function App() {
     setSearch("");
     setActiveNav("Home");
     setShowEditor(false);
+    setConnectionNotice("");
+    setApiError("");
   }
 
   const navigation = [
@@ -511,13 +628,19 @@ function App() {
               <p>Loading your journal entries...</p>
             )}
 
+            {connectionNotice && (
+              <p role="status" style={{ color: "#9a6700" }}>
+                {connectionNotice}
+              </p>
+            )}
+
             {apiError && (
               <p role="alert" style={{ color: "red" }}>
                 {apiError}
               </p>
             )}
 
-            {!loadingEntries && !apiError && (
+            {!loadingEntries && (
               <>
                 <div className="entries-grid">
                   {filteredEntries.map((entry) => (
@@ -562,7 +685,7 @@ function App() {
                   ))}
                 </div>
 
-                {filteredEntries.length === 0 && (
+                {filteredEntries.length === 0 && !apiError && (
                   <div className="empty-state">
                     <BookHeart size={40} />
 

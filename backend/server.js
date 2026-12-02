@@ -1,15 +1,13 @@
+import "dotenv/config";
 
-import dotenv from "dotenv";
 import app from "./app.js";
 import connectDB from "./config/db.js";
-
-dotenv.config();
 
 const PORT = process.env.PORT || 5000;
 
 const startServer = async () => {
   try {
-    // Connect MongoDB first
+    // Connect MongoDB before starting the server
     await connectDB();
 
     // Start Express server
