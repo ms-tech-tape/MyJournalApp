@@ -8,7 +8,7 @@ export const notFound = (req, res, next) => {
 
 // Centralized error handler
 export const errorHandler = (err, req, res, next) => {
-  console.error("Application Error:", err.message);
+  console.error("Application Error:", err);
 
   // Malformed JSON
   if (err instanceof SyntaxError && err.status === 400 && "body" in err) {
@@ -18,8 +18,15 @@ export const errorHandler = (err, req, res, next) => {
     });
   }
 
-  // Other errors
-  const statusCode = err.statusCode || err.status || 500;
+  // Validate the HTTP status code.
+  const candidateStatus = Number(err.statusCode ?? err.status);
+
+  const statusCode =
+    Number.isInteger(candidateStatus) &&
+    candidateStatus >= 400 &&
+    candidateStatus <= 599
+      ? candidateStatus
+      : 500;
 
   return res.status(statusCode).json({
     success: false,

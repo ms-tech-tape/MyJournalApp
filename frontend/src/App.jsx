@@ -7,6 +7,10 @@ import {
   getLocalEntries,
   saveLocalEntry,
   deleteLocalEntry,
+  findLocalEntry,
+  getPendingEntries,
+  markEntryForDeletion,
+  updateLocalEntryIfUnchanged,
 } from "./db/journalDatabase";
 
 import {
@@ -33,10 +37,30 @@ import {
 
 import "./App.css";
 
-// Convert server or locally cached entries into the dashboard format.
+// Convert server or locally cached entries into dashboard format.
 function formatEntries(entries) {
-  return entries.map((entry) => ({
+  const uniqueEntries = new Map();
+
+  for (const entry of entries) {
+    if (entry.syncStatus === "pending-delete") continue;
+
+    const key =
+      entry.serverId ||
+      entry.clientId ||
+      entry._id ||
+      entry.id;
+
+    if (!uniqueEntries.has(String(key))) {
+      uniqueEntries.set(String(key), entry);
+    }
+  }
+
+  return Array.from(uniqueEntries.values()).map((entry) => ({
     id: entry.serverId || entry._id || entry.id,
+    localId: entry.id,
+    serverId: entry.serverId || null,
+    clientId: entry.clientId || null,
+    syncStatus: entry.syncStatus || "synced",
     title: entry.title,
     content: entry.content,
     mood: entry.mood,
@@ -54,6 +78,7 @@ function prepareLocalEntry(entry, userId) {
   return {
     id: `server:${entry._id}`,
     serverId: String(entry._id),
+    clientId: entry.clientId || null,
     userId: String(userId),
     title: entry.title,
     content: entry.content,
@@ -63,17 +88,16 @@ function prepareLocalEntry(entry, userId) {
   };
 }
 
-// Save server entries locally and remove outdated synced cache entries.
+// Save server entries locally without creating duplicate records.
 async function cacheServerEntries(serverEntries, userId) {
-  const existingEntries = await getLocalEntries(userId);
+  const initialEntries = await getLocalEntries(userId);
 
   const serverIds = new Set(
     serverEntries.map((entry) => String(entry._id))
   );
 
-  // Remove old synced entries that no longer exist on the server.
-  // Pending local entries are deliberately preserved.
-  for (const entry of existingEntries) {
+  // Remove outdated synced entries that no longer exist on the server.
+  for (const entry of initialEntries) {
     if (
       entry.syncStatus === "synced" &&
       entry.serverId &&
@@ -83,12 +107,81 @@ async function cacheServerEntries(serverEntries, userId) {
     }
   }
 
-  // Save the latest server entries into IndexedDB.
-  await Promise.all(
-    serverEntries.map((entry) =>
-      saveLocalEntry(prepareLocalEntry(entry, userId))
-    )
-  );
+  // Reconcile each server entry with its existing local record.
+  for (const serverEntry of serverEntries) {
+    const serverId = String(serverEntry._id);
+    const clientId = serverEntry.clientId
+      ? String(serverEntry.clientId)
+      : null;
+
+    // Fetch fresh records on every iteration to avoid using stale data.
+    const currentEntries = await getLocalEntries(userId);
+
+    // Match by either server ID or client-generated ID.
+    const matchingEntries = currentEntries.filter((entry) => {
+      const sameServerId =
+        String(entry.serverId || "") === serverId ||
+        entry.id === `server:${serverId}`;
+
+      const sameClientId =
+        clientId &&
+        String(entry.clientId || "") === clientId;
+
+      return sameServerId || sameClientId;
+    });
+
+    // Prefer an entry with pending local changes.
+    const pendingEntry = matchingEntries.find(
+      (entry) =>
+        entry.syncStatus &&
+        entry.syncStatus !== "synced"
+    );
+
+    if (pendingEntry) {
+      // Attach the server ID while preserving newer local changes.
+      if (!pendingEntry.serverId) {
+        await saveLocalEntry({
+          ...pendingEntry,
+          serverId,
+        });
+      }
+
+      // Remove other copies of this same journal entry.
+      for (const duplicate of matchingEntries) {
+        if (duplicate.id !== pendingEntry.id) {
+          await deleteLocalEntry(userId, duplicate.id);
+        }
+      }
+
+      continue;
+    }
+
+    // Reuse an existing local record whenever possible.
+    const primaryEntry =
+      matchingEntries.find(
+        (entry) => entry.id === `server:${serverId}`
+      ) || matchingEntries[0];
+
+    const preparedEntry = prepareLocalEntry(
+      serverEntry,
+      userId
+    );
+
+    await saveLocalEntry({
+      ...preparedEntry,
+      id: primaryEntry?.id || preparedEntry.id,
+    });
+
+    // Remove any remaining duplicate copies.
+    for (const duplicate of matchingEntries) {
+      if (
+        duplicate.id !==
+        (primaryEntry?.id || preparedEntry.id)
+      ) {
+        await deleteLocalEntry(userId, duplicate.id);
+      }
+    }
+  }
 
   return getLocalEntries(userId);
 }
@@ -127,9 +220,186 @@ function App() {
   const [isSaving, setIsSaving] = useState(false);
   const saveLockRef = useRef(false);
 
+  // Track automatic synchronization
+  const [isSyncing, setIsSyncing] = useState(false);
+  const syncLockRef = useRef(false);
+
   // Track entries currently being deleted
   const [deletingIds, setDeletingIds] = useState(new Set());
   const deletingIdsRef = useRef(new Set());
+
+  // Automatically synchronize pending journal operations.
+  async function synchronizeEntries() {
+    if (!user?.id || !navigator.onLine || syncLockRef.current) {
+      return;
+    }
+
+    syncLockRef.current = true;
+    setIsSyncing(true);
+
+    let networkFailure = false;
+
+    function isNetworkFailure(error) {
+      return (
+        !navigator.onLine ||
+        error instanceof TypeError ||
+        error.message === "Failed to fetch"
+      );
+    }
+
+    try {
+      const pendingEntries = await getPendingEntries(user.id);
+
+      for (const entry of pendingEntries) {
+        if (!navigator.onLine) {
+          networkFailure = true;
+          break;
+        }
+
+        try {
+          // CREATE
+          if (entry.syncStatus === "pending-create") {
+            const result = await apiRequest("/api/journals", {
+              method: "POST",
+              body: JSON.stringify({
+                title: entry.title,
+                content: entry.content,
+                mood: entry.mood,
+                date: entry.date,
+                clientId: entry.clientId,
+              }),
+            });
+
+            const serverId = String(result.data._id);
+
+            const updated = await updateLocalEntryIfUnchanged(
+              user.id,
+              entry.id,
+              entry.updatedAt,
+              {
+                serverId,
+                syncStatus: "synced",
+              }
+            );
+
+            // Preserve newer local edits if the entry changed
+            // while the server request was in progress.
+            if (!updated) {
+              const currentEntry = await findLocalEntry(
+                user.id,
+                entry.id
+              );
+
+              if (currentEntry && !currentEntry.serverId) {
+                await saveLocalEntry({
+                  ...currentEntry,
+                  serverId,
+                  syncStatus:
+                    currentEntry.syncStatus === "pending-delete"
+                      ? "pending-delete"
+                      : "pending-update",
+                });
+              }
+            }
+          }
+
+          // UPDATE
+          else if (
+            entry.syncStatus === "pending-update" &&
+            entry.serverId
+          ) {
+            await apiRequest(`/api/journals/${entry.serverId}`, {
+              method: "PUT",
+              body: JSON.stringify({
+                title: entry.title,
+                content: entry.content,
+                mood: entry.mood,
+                date: entry.date,
+              }),
+            });
+
+            await updateLocalEntryIfUnchanged(
+              user.id,
+              entry.id,
+              entry.updatedAt,
+              {
+                syncStatus: "synced",
+              }
+            );
+          }
+
+          // DELETE
+          else if (
+            entry.syncStatus === "pending-delete" &&
+            entry.serverId
+          ) {
+            await apiRequest(`/api/journals/${entry.serverId}`, {
+              method: "DELETE",
+            });
+
+            await deleteLocalEntry(user.id, entry.id);
+          }
+
+          // Remove local-only deletion markers.
+          else if (entry.syncStatus === "deleted") {
+            await deleteLocalEntry(user.id, entry.id);
+          }
+        } catch (error) {
+          if (isNetworkFailure(error)) {
+            networkFailure = true;
+            break;
+          }
+
+          console.error(
+            "Unable to synchronize journal entry:",
+            entry.id,
+            error
+          );
+
+          setApiError(
+            error.message || "Unable to synchronize a journal entry."
+          );
+        }
+      }
+
+      const remainingEntries = await getLocalEntries(user.id);
+
+      setEntries(formatEntries(remainingEntries));
+
+      const remainingPending = remainingEntries.filter(
+        (entry) =>
+          entry.syncStatus &&
+          entry.syncStatus !== "synced"
+      );
+
+      if (networkFailure) {
+        setConnectionNotice(
+          "Some journal changes are still waiting for an internet connection."
+        );
+      } else if (remainingPending.length === 0) {
+        setConnectionNotice("All journal changes are synchronized.");
+      } else {
+        setConnectionNotice(
+          `${remainingPending.length} journal change(s) are waiting to sync.`
+        );
+      }
+    } catch (error) {
+      console.error("Journal synchronization error:", error);
+
+      if (!navigator.onLine || isNetworkFailure(error)) {
+        setConnectionNotice(
+          "Your journal changes are saved on this device and waiting to sync."
+        );
+      } else {
+        setApiError(
+          error.message || "Unable to synchronize your journal."
+        );
+      }
+    } finally {
+      syncLockRef.current = false;
+      setIsSyncing(false);
+    }
+  }
 
   // Load cached entries first, then refresh from MongoDB.
   useEffect(() => {
@@ -146,20 +416,19 @@ function App() {
       setConnectionNotice("");
 
       try {
-        // Step 1: Load this user's local entries immediately.
+        // Step 1: Load local entries immediately.
         const localEntries = await getLocalEntries(user.id);
 
         if (cancelled) return;
 
         setEntries(formatEntries(localEntries));
 
-        // Step 2: Try to refresh entries from the backend.
+        // Step 2: Refresh from backend.
         try {
           const result = await apiRequest("/api/journals");
-
           const serverEntries = result.data || [];
 
-          // Step 3: Cache the latest server entries.
+          // Step 3: Reconcile server and local entries.
           const updatedLocalEntries = await cacheServerEntries(
             serverEntries,
             user.id
@@ -169,6 +438,9 @@ function App() {
 
           setEntries(formatEntries(updatedLocalEntries));
           setConnectionNotice("");
+
+          // Step 4: Synchronize pending offline changes.
+          await synchronizeEntries();
         } catch (error) {
           if (cancelled) return;
 
@@ -206,7 +478,22 @@ function App() {
     };
   }, [user]);
 
-  // Refresh entries after creating or editing an entry.
+  // Automatically synchronize when internet returns.
+  useEffect(() => {
+    if (!user?.id) return;
+
+    const handleOnline = () => {
+      synchronizeEntries();
+    };
+
+    window.addEventListener("online", handleOnline);
+
+    return () => {
+      window.removeEventListener("online", handleOnline);
+    };
+  }, [user]);
+
+  // Refresh entries after creating or editing.
   async function refreshEntries() {
     const result = await apiRequest("/api/journals");
     const serverEntries = result.data || [];
@@ -220,7 +507,7 @@ function App() {
     setConnectionNotice("");
   }
 
-  // Search entries
+  // Search entries.
   const filteredEntries = useMemo(() => {
     return entries.filter((entry) =>
       `${entry.title} ${entry.content}`
@@ -229,12 +516,12 @@ function App() {
     );
   }, [entries, search]);
 
-  // Authentication screen
+  // Authentication screen.
   if (!user) {
     return <Auth onLogin={setUser} />;
   }
 
-  // Open new journal entry
+  // Open new journal entry.
   function openNewEntry() {
     setEditingEntry(null);
     setTitle("");
@@ -244,7 +531,7 @@ function App() {
     setShowEditor(true);
   }
 
-  // Open existing journal entry
+  // Open existing journal entry.
   function openEditEntry(entry) {
     setEditingEntry(entry);
     setTitle(entry.title);
@@ -254,66 +541,151 @@ function App() {
     setShowEditor(true);
   }
 
-  // Create or update journal entry
+  // Create or update a journal entry.
   async function saveEntry(event) {
     event.preventDefault();
 
-    if (!title.trim() || !content.trim()) {
-      return;
-    }
-
-    if (saveLockRef.current) {
-      return;
-    }
+    if (!title.trim() || !content.trim()) return;
+    if (saveLockRef.current) return;
 
     saveLockRef.current = true;
     setIsSaving(true);
     setApiError("");
 
+    const journalData = {
+      title: title.trim(),
+      content: content.trim(),
+      mood,
+    };
+
+    function isNetworkFailure(error) {
+      return (
+        !navigator.onLine ||
+        error instanceof TypeError ||
+        error.message === "Failed to fetch"
+      );
+    }
+
+    async function saveOffline(entry) {
+      await saveLocalEntry(entry);
+
+      const updatedEntries = await getLocalEntries(user.id);
+
+      setEntries(formatEntries(updatedEntries));
+
+      setConnectionNotice(
+        "Your journal entry is saved on this device. It will sync when synchronization is available."
+      );
+    }
+
     try {
-      const endpoint = editingEntry
-        ? `/api/journals/${editingEntry.id}`
-        : "/api/journals";
+      // EDIT AN EXISTING ENTRY.
+      if (editingEntry) {
+        const localEntry = await findLocalEntry(
+          user.id,
+          editingEntry.localId || editingEntry.id
+        );
 
-      const method = editingEntry ? "PUT" : "POST";
+        if (!localEntry) {
+          throw new Error(
+            "Could not find this journal entry in local storage."
+          );
+        }
 
-      await apiRequest(endpoint, {
-        method,
-        body: JSON.stringify({
-          title: title.trim(),
-          content: content.trim(),
-          mood,
-        }),
-      });
+        if (
+          !navigator.onLine ||
+          localEntry.syncStatus !== "synced"
+        ) {
+          await saveOffline({
+            ...localEntry,
+            ...journalData,
+            syncStatus: localEntry.serverId
+              ? "pending-update"
+              : "pending-create",
+          });
+        } else {
+          try {
+            await apiRequest(
+              `/api/journals/${localEntry.serverId}`,
+              {
+                method: "PUT",
+                body: JSON.stringify(journalData),
+              }
+            );
+
+            await refreshEntries();
+          } catch (error) {
+            if (!isNetworkFailure(error)) {
+              throw error;
+            }
+
+            await saveOffline({
+              ...localEntry,
+              ...journalData,
+              syncStatus: "pending-update",
+            });
+          }
+        }
+      }
+
+      // CREATE A NEW ENTRY.
+      else {
+        const clientId = crypto.randomUUID();
+
+        const localEntry = {
+          id: `local:${clientId}`,
+          clientId,
+          userId: String(user.id),
+          ...journalData,
+          date: new Date().toISOString(),
+          syncStatus: "pending-create",
+        };
+
+        if (!navigator.onLine) {
+          await saveOffline(localEntry);
+        } else {
+          try {
+            await apiRequest("/api/journals", {
+              method: "POST",
+              body: JSON.stringify({
+                ...journalData,
+                clientId,
+              }),
+            });
+
+            await refreshEntries();
+          } catch (error) {
+            if (!isNetworkFailure(error)) {
+              throw error;
+            }
+
+            await saveOffline(localEntry);
+          }
+        }
+      }
 
       setShowEditor(false);
       setEditingEntry(null);
       setTitle("");
       setContent("");
       setMood("Happy");
-
-      // Refresh server data and update IndexedDB.
-      refreshEntries().catch((error) => {
-        console.error("Unable to refresh journal entries:", error);
-        setConnectionNotice(
-          "Your server response was successful, but the local cache could not be refreshed."
-        );
-      });
     } catch (error) {
-      setApiError(error.message || "Unable to save your journal entry.");
+      setApiError(
+        error.message || "Unable to save your journal entry."
+      );
     } finally {
       saveLockRef.current = false;
       setIsSaving(false);
     }
   }
 
-  // Delete journal entry
+  // Delete journal entry.
   async function deleteEntry(id) {
-    if (deletingIdsRef.current.has(id)) {
-      return;
-    }
+    if (deletingIdsRef.current.has(id)) return;
 
-    const confirmed = window.confirm("Delete this journal entry?");
+    const confirmed = window.confirm(
+      "Delete this journal entry?"
+    );
 
     if (!confirmed) return;
 
@@ -326,21 +698,60 @@ function App() {
     });
 
     setApiError("");
+    setConnectionNotice("");
+
+    let localEntry = null;
+
+    function isNetworkFailure(error) {
+      return (
+        !navigator.onLine ||
+        error instanceof TypeError ||
+        error.message === "Failed to fetch"
+      );
+    }
 
     try {
-      await apiRequest(`/api/journals/${id}`, {
-        method: "DELETE",
-      });
+      localEntry = await findLocalEntry(user.id, id);
 
-      // Remove from React state after server confirms deletion.
+      if (!localEntry) {
+        throw new Error(
+          "Local journal entry not found. Please refresh while online."
+        );
+      }
+
+      if (!localEntry.serverId) {
+        await deleteLocalEntry(user.id, localEntry.id);
+      } else if (!navigator.onLine) {
+        await markEntryForDeletion(user.id, localEntry.id);
+      } else {
+        try {
+          await apiRequest(`/api/journals/${localEntry.serverId}`, {
+            method: "DELETE",
+          });
+
+          await deleteLocalEntry(user.id, localEntry.id);
+        } catch (error) {
+          if (!isNetworkFailure(error)) {
+            throw error;
+          }
+
+          await markEntryForDeletion(user.id, localEntry.id);
+        }
+      }
+
       setEntries((current) =>
         current.filter((entry) => entry.id !== id)
       );
 
-      // Remove the corresponding cached entry.
-      await deleteLocalEntry(user.id, `server:${id}`);
+      if (!navigator.onLine) {
+        setConnectionNotice(
+          "Your journal entry deletion is saved on this device. It will sync when synchronization is available."
+        );
+      }
     } catch (error) {
-      setApiError(error.message || "Unable to delete this entry.");
+      setApiError(
+        error.message || "Unable to delete this entry."
+      );
     } finally {
       deletingIdsRef.current.delete(id);
 
@@ -352,7 +763,7 @@ function App() {
     }
   }
 
-  // Logout
+  // Logout.
   function handleLogout() {
     localStorage.removeItem("journalToken");
     localStorage.removeItem("journalUser");
@@ -626,6 +1037,12 @@ function App() {
 
             {loadingEntries && (
               <p>Loading your journal entries...</p>
+            )}
+
+            {isSyncing && (
+              <p role="status" style={{ color: "#2563eb" }}>
+                Syncing your journal entries...
+              </p>
             )}
 
             {connectionNotice && (
