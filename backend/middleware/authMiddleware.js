@@ -1,34 +1,31 @@
+import { getAuth } from "../config/auth.js";
 
-import jwt from "jsonwebtoken";
-
-const authMiddleware = (req, res, next) => {
+const authMiddleware = async (req, res, next) => {
   try {
-    // Get token from Authorization header
-    const authHeader = req.headers.authorization;
+    const auth = getAuth();
 
-    if (!authHeader || !authHeader.startsWith("Bearer ")) {
+    const session = await auth.api.getSession({
+      headers: req.headers,
+    });
+
+    if (!session || !session.user) {
       return res.status(401).json({
         success: false,
-        message: "Access denied. No token provided.",
+        message: "Unauthorized. Please log in.",
       });
     }
 
-    // Extract token
-    const token = authHeader.split(" ")[1];
+    req.user = {
+      userId: session.user.id,
+    };
 
-    // Verify JWT token
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
-
-    // Store authenticated user information
-    req.user = decoded;
-
-    // Continue to the next middleware or controller
     next();
-
   } catch (error) {
+    console.error("Authentication error:", error.message);
+
     return res.status(401).json({
       success: false,
-      message: "Invalid or expired token.",
+      message: "Invalid or expired session.",
     });
   }
 };

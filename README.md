@@ -1,54 +1,31 @@
+
 # 📔 My Journal App
 
 A personal journaling web application built with React, Node.js, Express, and MongoDB. Create an account, securely manage journal entries, record your mood, and access your journal through a responsive web interface.
 
 <p align="center">
   <a href="https://my-journal-app-indol.vercel.app/">
-    <strong>🌐 Live Demo</strong>
-  </a>
-  &nbsp; | &nbsp;
-  <a href="https://myjournalapp-zgdw.onrender.com/api-docs">
-    <strong>📚 API Documentation</strong>
+    <strong>🌐 Live Application</strong>
   </a>
 </p>
 
----
+## 🌟 Features
 
-## ✨ Features
-
-### Journal Management
-- Create personal journal entries.
-- View and search journal entries.
-- Edit existing entries.
-- Delete entries.
-- Record a mood with each journal entry.
-- Store journal entries with dates.
-
-### Authentication and Security
-- User registration and login.
-- JWT-based authentication.
-- Password hashing with bcryptjs.
-- Protected journal API endpoints.
-- User-specific journal access.
-- Security middleware with Helmet.
-- API rate limiting and centralized error handling.
-
-### Progressive Web App (PWA)
-- Installable web application.
-- Web app manifest and application icons.
-- Service worker for application-shell caching.
-- Local journal-entry caching using IndexedDB and Dexie.
-- Account-specific local data separation.
-
-> **Offline development status:** The PWA shell and local caching foundation are implemented. Full offline create, edit, delete, and automatic synchronization are still in development.
-
-### API Documentation and Testing
-- RESTful API architecture.
-- Swagger UI documentation.
-- OpenAPI JSON specification.
-- Automated backend tests using Node.js and Supertest.
-
----
+- User registration and email/password authentication using Better Auth.
+- Username-based account registration.
+- Secure session-based authentication using cookies.
+- Optional Google social authentication.
+- Create, view, edit, and delete journal entries.
+- User-specific journal ownership and access protection.
+- Record moods with journal entries.
+- Search and manage journal entries.
+- Offline journal access using IndexedDB and Dexie.
+- Automatic synchronization of pending journal changes when connectivity returns.
+- Progressive Web App (PWA) support.
+- Responsive user interface.
+- Dark mode.
+- REST API documentation with Swagger UI.
+- Docker and Docker Compose support.
 
 ## 🛠️ Tech Stack
 
@@ -60,14 +37,16 @@ A personal journaling web application built with React, Node.js, Express, and Mo
 | Icons | Lucide React |
 | Backend | Node.js, Express 5 |
 | Database | MongoDB, Mongoose |
-| Authentication | JWT, bcryptjs |
+| Authentication | Better Auth |
+| Database Adapter | Better Auth MongoDB Adapter |
 | Security | Helmet, CORS, express-rate-limit |
 | Offline Storage | IndexedDB, Dexie |
 | PWA | vite-plugin-pwa, Workbox |
 | API Documentation | Swagger UI, OpenAPI |
 | Testing | Node.js Test Runner, Supertest |
+| Containerization | Docker, Docker Compose |
 | Version Control | Git, GitHub |
-| Deployment | Vercel, Render |
+| Deployment | Vercel, Render, MongoDB Atlas |
 
 ---
 
@@ -78,9 +57,9 @@ MyJournalApp/
 │
 ├── backend/
 │   ├── config/
+│   │   ├── auth.js
 │   │   └── db.js
 │   ├── controllers/
-│   │   ├── authController.js
 │   │   └── journalController.js
 │   ├── middleware/
 │   │   ├── authMiddleware.js
@@ -89,10 +68,8 @@ MyJournalApp/
 │   │   ├── User.js
 │   │   └── Journal.js
 │   ├── routes/
-│   │   ├── authRoutes.js
 │   │   └── journalRoutes.js
 │   ├── services/
-│   │   ├── authService.js
 │   │   └── journalService.js
 │   ├── tests/
 │   ├── API_DOCUMENTATION.md
@@ -106,17 +83,17 @@ MyJournalApp/
 │   │   ├── my-journal-192.png
 │   │   └── my-journal-512.png
 │   ├── src/
-│   │   ├── assets/
 │   │   ├── db/
 │   │   │   └── journalDatabase.js
+│   │   ├── auth-client.js
 │   │   ├── api.js
 │   │   ├── App.jsx
 │   │   ├── Auth.jsx
-│   │   ├── main.jsx
-│   │   └── ...
+│   │   └── main.jsx
 │   ├── vite.config.js
 │   └── package.json
 │
+├── compose.yaml
 └── README.md
 ```
 
@@ -124,16 +101,15 @@ MyJournalApp/
 
 ## 🚀 Getting Started
 
-Follow these steps to run the project locally.
-
 ### Prerequisites
 
 Install the following:
 
 - [Node.js](https://nodejs.org/)
-- npm (included with Node.js)
+- npm
 - [MongoDB Atlas](https://www.mongodb.com/products/platform/atlas) account or a local MongoDB instance
 - [Git](https://git-scm.com/)
+- [Docker Desktop](https://www.docker.com/products/docker-desktop/) (optional, for containerized setup)
 
 ### 1. Clone the repository
 
@@ -155,13 +131,26 @@ Create a `.env` file inside the `backend` directory.
 
 ```env
 PORT=5000
+
 MONGODB_URI=your_mongodb_connection_string
-JWT_SECRET=your_secure_random_secret
-JWT_EXPIRES_IN=your_token_expiry
+
+BETTER_AUTH_SECRET=your_secure_random_secret
+BETTER_AUTH_URL=http://localhost:5000
+
 FRONTEND_URL=http://localhost:5173
+
+# Optional: Google social authentication
+GOOGLE_CLIENT_ID=your_google_client_id
+GOOGLE_CLIENT_SECRET=your_google_client_secret
 ```
 
-Replace the example values with your own configuration. Never commit your `.env` file or expose your database credentials or JWT secret.
+Replace the example values with your own configuration.
+
+**Important:**
+- Keep `.env` files out of version control.
+- Never expose database credentials or authentication secrets.
+- Use a strong, randomly generated `BETTER_AUTH_SECRET`.
+- Google authentication requires valid OAuth credentials.
 
 ### 4. Start the backend
 
@@ -171,7 +160,7 @@ From the `backend` directory:
 npm run dev
 ```
 
-The backend will run at:
+The backend runs at:
 
 ```text
 http://localhost:5000
@@ -179,16 +168,16 @@ http://localhost:5000
 
 ### 5. Install frontend dependencies
 
-Open another terminal:
+Open another terminal from the project root:
 
 ```bash
-cd MyJournalApp/frontend
+cd frontend
 npm install
 ```
 
 ### 6. Configure frontend environment variables
 
-Create a `.env` file inside the `frontend` directory:
+Create a `.env` file inside the `frontend` directory.
 
 ```env
 VITE_API_URL=http://localhost:5000
@@ -204,11 +193,45 @@ From the `frontend` directory:
 npm run dev
 ```
 
-Open the local Vite URL displayed in your terminal, normally:
+Open:
 
 ```text
 http://localhost:5173
 ```
+
+---
+
+## 🔐 Authentication
+
+My Journal uses **Better Auth** for authentication and session management.
+
+Authentication features include:
+
+- Email and password registration.
+- Email and password login.
+- Username support during registration.
+- Secure password hashing.
+- Server-managed sessions.
+- Cookie-based authentication.
+- Session persistence across page refreshes.
+- Logout and session termination.
+- Optional Google OAuth authentication.
+
+### Authentication architecture
+
+**Backend:**
+- Better Auth is configured in `backend/config/auth.js`.
+- MongoDB is used through the Better Auth MongoDB adapter.
+- Authentication requests are handled through the `/api/auth/*` catch-all route.
+- Protected journal routes validate the user's active session.
+
+**Frontend:**
+- Better Auth React client is configured in `frontend/src/auth-client.js`.
+- `authClient.useSession()` manages the current authentication session.
+- Authentication requests use the Better Auth client SDK.
+- API requests include credentials for cookie-based sessions.
+
+The application no longer relies on manually generated JWT Bearer tokens or frontend local-storage authentication tokens.
 
 ---
 
@@ -217,12 +240,15 @@ http://localhost:5173
 The backend provides REST APIs for authentication and journal management.
 
 **Production API documentation:**
+
 https://myjournalapp-zgdw.onrender.com/api-docs
 
 **OpenAPI JSON specification:**
+
 https://myjournalapp-zgdw.onrender.com/api-docs.json
 
 **Backend health check:**
+
 https://myjournalapp-zgdw.onrender.com/api/health
 
 ### API Endpoints
@@ -231,28 +257,68 @@ https://myjournalapp-zgdw.onrender.com/api/health
 |---|---|---|---|
 | GET | `/` | Backend status | No |
 | GET | `/api/health` | Health check | No |
-| POST | `/api/auth/register` | Register a user | No |
-| POST | `/api/auth/login` | Login a user | No |
+| ALL | `/api/auth/*` | Better Auth authentication routes | Depends on operation |
 | POST | `/api/journals` | Create a journal entry | Yes |
-| GET | `/api/journals` | Get all journal entries | Yes |
+| GET | `/api/journals` | Get user's journal entries | Yes |
 | GET | `/api/journals/:id` | Get one journal entry | Yes |
 | PUT | `/api/journals/:id` | Update a journal entry | Yes |
 | DELETE | `/api/journals/:id` | Delete a journal entry | Yes |
 
-### Authentication
+Better Auth manages authentication endpoints. The previous custom `/api/auth/register` and `/api/auth/login` endpoints are no longer used.
 
-Protected journal endpoints require a JWT Bearer Token.
+For detailed journal request bodies, response examples, validation rules, and error codes, see:
 
-Include the following HTTP header:
+[`backend/API_DOCUMENTATION.md`](backend/API_DOCUMENTATION.md)
 
-```http
-Authorization: Bearer YOUR_JWT_TOKEN
-Content-Type: application/json
+---
+
+## 📶 Offline Support and PWA
+
+My Journal supports offline access through Progressive Web App technology.
+
+### Offline capabilities
+
+- Journal data is stored locally using IndexedDB and Dexie.
+- Pending journal creations, updates, and deletions are tracked.
+- Changes can be synchronized with the backend when connectivity returns.
+- Client-side identifiers help prevent duplicate journal creation during synchronization.
+- The application can be installed as a PWA.
+
+The application uses Workbox and `vite-plugin-pwa` for service worker and caching functionality.
+
+---
+
+## 🐳 Docker Setup
+
+The project includes Docker support for running the frontend and backend as containers.
+
+From the project root:
+
+```bash
+docker compose up --build
 ```
 
-The login endpoint returns a JWT after successful authentication.
+To run containers in the background:
 
-For detailed request bodies, response examples, validation rules, and error codes, see [`backend/API_DOCUMENTATION.md`](backend/API_DOCUMENTATION.md).
+```bash
+docker compose up --build -d
+```
+
+To stop the containers:
+
+```bash
+docker compose down
+```
+
+Check running containers:
+
+```bash
+docker compose ps
+```
+
+The frontend is configured to run on port `8081` on the host, and the backend runs on port `5000`.
+
+Configure the backend environment variables before starting the containers.
 
 ---
 
@@ -264,7 +330,7 @@ From the backend directory:
 npm test
 ```
 
-The project uses the native Node.js test runner and Supertest for backend API testing.
+The backend uses the native Node.js test runner and Supertest for automated API testing.
 
 ---
 
@@ -287,7 +353,7 @@ npm run preview
 
 ## 🌍 Deployment
 
-The project uses separate frontend and backend deployments.
+The application uses separate frontend and backend deployments.
 
 | Component | Platform |
 |---|---|
@@ -296,39 +362,25 @@ The project uses separate frontend and backend deployments.
 | Database | MongoDB Atlas |
 
 **Live Application:**
+
 https://my-journal-app-indol.vercel.app/
 
 **Backend:**
+
 https://myjournalapp-zgdw.onrender.com
 
----
-
-## 🔐 Environment Variables
-
-The application uses environment variables to configure database access, authentication, frontend connectivity, and API requests.
-
-| Variable | Location | Purpose |
-|---|---|---|
-| `PORT` | Backend | Backend server port |
-| `MONGODB_URI` | Backend | MongoDB connection string |
-| `JWT_SECRET` | Backend | Secret used to sign JWTs |
-| `JWT_EXPIRES_IN` | Backend | JWT expiration configuration |
-| `FRONTEND_URL` | Backend | Allowed frontend origin |
-| `VITE_API_URL` | Frontend | Backend API base URL |
-
-**Important:** Keep all secrets private. Do not upload `.env` files, database credentials, or authentication secrets to GitHub.
+Production deployments require the appropriate environment variables, including Better Auth configuration and trusted frontend origins.
 
 ---
 
-## 🛣️ Future Improvements
+## 🔮 Future Improvements
 
-- Complete offline journal creation, editing, and deletion.
-- Implement automatic synchronization when connectivity returns.
+- Complete Better Auth migration verification and automated test coverage.
+- Verify authentication and session persistence in production.
+- Verify journal synchronization and ownership across offline and online workflows.
+- Complete Google OAuth configuration.
 - Improve synchronization conflict handling.
-- Complete offline experience testing.
-- Integrate Better Auth.
-- Add Docker and Docker Compose support.
-- Expand automated test coverage.
+- Expand automated frontend and backend testing.
 
 ---
 
@@ -337,6 +389,7 @@ The application uses environment variables to configure database access, authent
 **Mishree Savani**
 
 Computer Science and Engineering Student
+
 Interested in Full Stack Development and building practical software applications.
 
 ### Connect
@@ -347,5 +400,5 @@ Interested in Full Stack Development and building practical software application
 ---
 
 <p align="center">
-  Built with ❤️ using React, Node.js, Express, and MongoDB.
+  Built with ❤️ using React, Node.js, Express, Better Auth, and MongoDB.
 </p>

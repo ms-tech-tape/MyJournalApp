@@ -1,6 +1,7 @@
-
+﻿
 import { useEffect, useMemo, useRef, useState } from "react";
 import Auth from "./Auth";
+import { authClient } from "./auth-client";
 import { apiRequest } from "./api";
 
 import {
@@ -187,15 +188,11 @@ async function cacheServerEntries(serverEntries, userId) {
 }
 
 function App() {
-  // Authentication
-  const [user, setUser] = useState(() => {
-    try {
-      const savedUser = localStorage.getItem("journalUser");
-      return savedUser ? JSON.parse(savedUser) : null;
-    } catch {
-      return null;
-    }
-  });
+  // Better Auth session
+  const { data: session, isPending: isSessionPending } =
+    authClient.useSession();
+
+  const user = session?.user ?? null;
 
   // Journal entries
   const [entries, setEntries] = useState([]);
@@ -516,9 +513,14 @@ function App() {
     );
   }, [entries, search]);
 
+  // Wait until Better Auth checks the existing session.
+  if (isSessionPending) {
+    return <div className="auth-page">Loading your journal...</div>;
+  }
+
   // Authentication screen.
   if (!user) {
-    return <Auth onLogin={setUser} />;
+    return <Auth />;
   }
 
   // Open new journal entry.
@@ -764,17 +766,23 @@ function App() {
   }
 
   // Logout.
-  function handleLogout() {
-    localStorage.removeItem("journalToken");
-    localStorage.removeItem("journalUser");
+  async function handleLogout() {
+    try {
+      const result = await authClient.signOut();
 
-    setUser(null);
-    setEntries([]);
-    setSearch("");
-    setActiveNav("Home");
-    setShowEditor(false);
-    setConnectionNotice("");
-    setApiError("");
+      if (result.error) {
+        throw new Error(result.error.message);
+      }
+
+      setEntries([]);
+      setSearch("");
+      setActiveNav("Home");
+      setShowEditor(false);
+      setConnectionNotice("");
+      setApiError("");
+    } catch (error) {
+      setApiError(error.message || "Unable to log out.");
+    }
   }
 
   const navigation = [
@@ -1245,3 +1253,7 @@ function App() {
 }
 
 export default App;
+
+
+
+

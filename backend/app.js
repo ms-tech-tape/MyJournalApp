@@ -1,11 +1,11 @@
-
 import express from "express";
 import cors from "cors";
 import helmet from "helmet";
+import { toNodeHandler } from "better-auth/node";
 
 import journalRoutes from "./routes/journalRoutes.js";
-import authRoutes from "./routes/authRoutes.js";
 import connectDB from "./config/db.js";
+import { getAuth } from "./config/auth.js";
 import { notFound, errorHandler } from "./middleware/errorMiddleware.js";
 import swaggerUi from "swagger-ui-express";
 import swaggerSpec from "./swagger.js";
@@ -13,7 +13,6 @@ import swaggerSpec from "./swagger.js";
 const app = express();
 
 // Security headers
-// CSP is disabled here initially to avoid breaking Swagger UI.
 app.use(
   helmet({
     contentSecurityPolicy: false,
@@ -27,15 +26,13 @@ const allowedOrigins = [
   process.env.FRONTEND_URL,
 ].filter(Boolean);
 
-// CORS configuration
+// CORS configuration for Better Auth cookies
 app.use(
   cors({
     origin: allowedOrigins,
+    credentials: true,
   })
 );
-
-// Parse JSON request bodies (maximum 10 KB)
-app.use(express.json({ limit: "10kb" }));
 
 // Root route
 app.get("/", (req, res) => {
@@ -45,7 +42,7 @@ app.get("/", (req, res) => {
   });
 });
 
-// Application health check (does not require MongoDB)
+// Health check
 app.get("/api/health", (req, res) => {
   res.status(200).json({
     success: true,
@@ -54,7 +51,7 @@ app.get("/api/health", (req, res) => {
   });
 });
 
-// Swagger API documentation
+// Swagger documentation
 app.get("/api-docs.json", (req, res) => {
   res.status(200).json(swaggerSpec);
 });
@@ -64,6 +61,27 @@ app.use(
   swaggerUi.serve,
   swaggerUi.setup(swaggerSpec)
 );
+
+// Better Auth catch-all handler.
+// Keep this before express.json().
+let authHandler;
+
+app.all("/api/auth/*splat", async (req, res, next) => {
+  try {
+    await connectDB();
+
+    if (!authHandler) {
+      authHandler = toNodeHandler(getAuth());
+    }
+
+    return authHandler(req, res);
+  } catch (error) {
+    next(error);
+  }
+});
+
+// Parse JSON for the remaining application routes
+app.use(express.json({ limit: "10kb" }));
 
 // Connect MongoDB before protected application routes
 app.use(async (req, res, next) => {
@@ -80,14 +98,13 @@ app.use(async (req, res, next) => {
   }
 });
 
-// API routes
+// Journal routes
 app.use("/api/journals", journalRoutes);
-app.use("/api/auth", authRoutes);
 
 // Handle unknown routes
 app.use(notFound);
 
-// Centralized error handler (must be last)
+// Centralized error handler
 app.use(errorHandler);
 
 export default app;
