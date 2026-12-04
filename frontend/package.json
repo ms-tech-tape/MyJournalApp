@@ -10,6 +10,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@orpc/client": "^2.0.0-beta.54",
     "@tailwindcss/vite": "^4.3.5",
     "better-auth": "^1.7.29",
     "dexie": "^4.4.7",

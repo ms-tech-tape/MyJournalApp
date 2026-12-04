@@ -14,6 +14,10 @@
   "type": "module",
   "dependencies": {
     "@better-auth/mongo-adapter": "^1.7.29",
+    "@mikro-orm/core": "^7.2.13",
+    "@mikro-orm/mongodb": "^7.2.13",
+    "@orpc/client": "^2.0.0-beta.54",
+    "@orpc/server": "^2.0.0-beta.54",
     "bcryptjs": "^3.0.3",
     "better-auth": "^1.7.29",
     "cors": "^2.8.6",
@@ -24,7 +28,8 @@
     "jsonwebtoken": "^9.0.3",
     "mongodb": "^7.9.1",
     "mongoose": "^9.13.1",
-    "swagger-ui-express": "^5.0.1"
+    "swagger-ui-express": "^5.0.1",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "supertest": "^7.3.2"

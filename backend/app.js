@@ -2,6 +2,8 @@ import express from "express";
 import cors from "cors";
 import helmet from "helmet";
 import { toNodeHandler } from "better-auth/node";
+import { RPCHandler } from "@orpc/server/node";
+import { router } from "./rpc/router.js";
 
 import journalRoutes from "./routes/journalRoutes.js";
 import connectDB from "./config/db.js";
@@ -95,6 +97,27 @@ app.use(async (req, res, next) => {
       success: false,
       message: "Database connection failed",
     });
+  }
+});
+
+// oRPC handler
+const rpcHandler = new RPCHandler(router);
+
+app.use("/rpc", async (req, res, next) => {
+  try {
+    console.log("RPC REQUEST RECEIVED:", req.method, req.originalUrl);
+    const { matched } = await rpcHandler.handle(req, res, {
+      prefix: "/rpc",
+      context: { req },
+    });
+
+    if (matched) {
+      return;
+    }
+
+    next();
+  } catch (error) {
+    next(error);
   }
 });
 
