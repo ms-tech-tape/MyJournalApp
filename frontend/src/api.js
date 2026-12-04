@@ -1,27 +1,58 @@
-﻿const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5000";
+﻿
+import { orpc } from "./orpc";
 
 export const apiRequest = async (endpoint, options = {}) => {
-  const headers = {
-    ...(options.body ? { "Content-Type": "application/json" } : {}),
-    ...options.headers,
-  };
+  const method = (options.method || "GET").toUpperCase();
 
   try {
-    const response = await fetch(`${API_URL}${endpoint}`, {
-      ...options,
-      credentials: "include",
-      headers,
-    });
+    let result;
 
-    const data = await response.json();
-
-    if (!response.ok) {
-      throw new Error(data.message || "Something went wrong");
+    // GET: Fetch all journal entries.
+    if (endpoint === "/api/journals" && method === "GET") {
+      result = await orpc.journals.list();
     }
 
-    return data;
+    // POST: Create a journal entry.
+    else if (endpoint === "/api/journals" && method === "POST") {
+      const data = JSON.parse(options.body || "{}");
+
+      result = await orpc.journals.create(data);
+    }
+
+    // Match individual journal endpoints.
+    else {
+      const match = endpoint.match(
+        /^\/api\/journals\/([a-fA-F0-9]{24})$/
+      );
+
+      if (!match) {
+        throw new Error(`Unsupported API endpoint: ${endpoint}`);
+      }
+
+      const id = match[1];
+
+      // PUT: Update a journal entry.
+      if (method === "PUT") {
+        const data = JSON.parse(options.body || "{}");
+
+        result = await orpc.journals.update({
+          id,
+          ...data,
+        });
+      }
+
+      // DELETE: Delete a journal entry.
+      else if (method === "DELETE") {
+        result = await orpc.journals.delete({ id });
+      } else {
+        throw new Error(`Unsupported HTTP method: ${method}`);
+      }
+    }
+
+    // Preserve the response format expected by App.jsx.
+    return { data: result };
   } catch (error) {
-    console.error("API Error:", error.message);
+    console.error("oRPC API Error:", error.message);
     throw error;
   }
 };
