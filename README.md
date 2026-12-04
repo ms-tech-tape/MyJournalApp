@@ -15,10 +15,11 @@ A personal journaling web application built with React, Node.js, Express, and Mo
 - Username-based account registration.
 - Secure session-based authentication using cookies.
 - Optional Google social authentication.
-- Create, view, edit, and delete journal entries.
+- Journal management through REST APIs and oRPC procedures.
 - User-specific journal ownership and access protection.
 - Record moods with journal entries.
 - Search and manage journal entries.
+- MongoDB database integration using MikroORM and Mongoose.
 - Offline journal access using IndexedDB and Dexie.
 - Automatic synchronization of pending journal changes when connectivity returns.
 - Progressive Web App (PWA) support.
@@ -36,9 +37,13 @@ A personal journaling web application built with React, Node.js, Express, and Mo
 | Styling | Tailwind CSS 4, CSS |
 | Icons | Lucide React |
 | Backend | Node.js, Express 5 |
-| Database | MongoDB, Mongoose |
+| Database | MongoDB |
+| Database ODM | Mongoose |
+| ORM | MikroORM |
 | Authentication | Better Auth |
-| Database Adapter | Better Auth MongoDB Adapter |
+| Authentication Adapter | Better Auth MongoDB Adapter |
+| RPC Layer | oRPC |
+| Validation | Zod |
 | Security | Helmet, CORS, express-rate-limit |
 | Offline Storage | IndexedDB, Dexie |
 | PWA | vite-plugin-pwa, Workbox |
@@ -58,19 +63,32 @@ MyJournalApp/
 ├── backend/
 │   ├── config/
 │   │   ├── auth.js
-│   │   └── db.js
+│   │   ├── db.js
+│   │   └── mikro-orm.js
+│   │
+│   ├── entities/
+│   │   └── Journal.entity.js
+│   │
 │   ├── controllers/
 │   │   └── journalController.js
+│   │
 │   ├── middleware/
 │   │   ├── authMiddleware.js
 │   │   └── errorMiddleware.js
+│   │
 │   ├── models/
 │   │   ├── User.js
 │   │   └── Journal.js
+│   │
 │   ├── routes/
 │   │   └── journalRoutes.js
+│   │
+│   ├── rpc/
+│   │   └── router.js
+│   │
 │   ├── services/
 │   │   └── journalService.js
+│   │
 │   ├── tests/
 │   ├── API_DOCUMENTATION.md
 │   ├── swagger.js
@@ -82,14 +100,17 @@ MyJournalApp/
 │   ├── public/
 │   │   ├── my-journal-192.png
 │   │   └── my-journal-512.png
+│   │
 │   ├── src/
 │   │   ├── db/
 │   │   │   └── journalDatabase.js
 │   │   ├── auth-client.js
+│   │   ├── orpc.js
 │   │   ├── api.js
 │   │   ├── App.jsx
 │   │   ├── Auth.jsx
 │   │   └── main.jsx
+│   │
 │   ├── vite.config.js
 │   └── package.json
 │
@@ -109,7 +130,7 @@ Install the following:
 - npm
 - [MongoDB Atlas](https://www.mongodb.com/products/platform/atlas) account or a local MongoDB instance
 - [Git](https://git-scm.com/)
-- [Docker Desktop](https://www.docker.com/products/docker-desktop/) (optional, for containerized setup)
+- [Docker Desktop](https://www.docker.com/products/docker-desktop/) (optional)
 
 ### 1. Clone the repository
 
@@ -147,6 +168,7 @@ GOOGLE_CLIENT_SECRET=your_google_client_secret
 Replace the example values with your own configuration.
 
 **Important:**
+
 - Keep `.env` files out of version control.
 - Never expose database credentials or authentication secrets.
 - Use a strong, randomly generated `BETTER_AUTH_SECRET`.
@@ -160,7 +182,7 @@ From the `backend` directory:
 npm run dev
 ```
 
-The backend runs at:
+Backend:
 
 ```text
 http://localhost:5000
@@ -183,7 +205,7 @@ Create a `.env` file inside the `frontend` directory.
 VITE_API_URL=http://localhost:5000
 ```
 
-This variable tells the frontend where to send API requests.
+This variable specifies the backend URL used by the frontend API and oRPC client.
 
 ### 7. Start the frontend
 
@@ -220,18 +242,129 @@ Authentication features include:
 ### Authentication architecture
 
 **Backend:**
+
 - Better Auth is configured in `backend/config/auth.js`.
 - MongoDB is used through the Better Auth MongoDB adapter.
 - Authentication requests are handled through the `/api/auth/*` catch-all route.
-- Protected journal routes validate the user's active session.
+- Protected application operations validate the user's active session.
 
 **Frontend:**
+
 - Better Auth React client is configured in `frontend/src/auth-client.js`.
 - `authClient.useSession()` manages the current authentication session.
 - Authentication requests use the Better Auth client SDK.
 - API requests include credentials for cookie-based sessions.
 
 The application no longer relies on manually generated JWT Bearer tokens or frontend local-storage authentication tokens.
+
+---
+
+## 🗄️ Database and ORM
+
+My Journal uses MongoDB as its primary database.
+
+Two database technologies are used:
+
+### Mongoose
+
+Mongoose manages the existing MongoDB connection and existing application models.
+
+### MikroORM
+
+MikroORM provides entity-based database operations for journal management.
+
+Current implementation:
+
+- MikroORM is configured in `backend/config/mikro-orm.js`.
+- Journal entity is defined in `backend/entities/Journal.entity.js`.
+- Journal database operations are implemented in `backend/services/journalService.js`.
+- MongoDB ObjectIds are used to identify journal entries and their owners.
+- Journal ownership is enforced through user-specific database queries.
+- Client identifiers support idempotent journal creation during offline synchronization.
+
+The existing MongoDB database and journal records are retained.
+
+---
+
+## 🔌 oRPC Integration
+
+My Journal uses **oRPC** to provide a structured RPC communication layer between the React frontend and Express backend.
+
+### Architecture
+
+```text
+React Frontend
+      |
+      v
+Frontend oRPC Client
+      |
+      v
+Express Backend
+      |
+      v
+oRPC Handler
+      |
+      v
+Authentication Middleware
+      |
+      v
+Journal Procedures
+      |
+      v
+MikroORM Journal Service
+      |
+      v
+MongoDB
+```
+
+### Backend configuration
+
+The oRPC router is defined in:
+
+```text
+backend/rpc/router.js
+```
+
+The RPC handler is mounted in:
+
+```text
+backend/app.js
+```
+
+RPC endpoint prefix:
+
+```text
+/rpc
+```
+
+### Frontend configuration
+
+The oRPC client is configured in:
+
+```text
+frontend/src/orpc.js
+```
+
+The frontend API adapter is maintained in:
+
+```text
+frontend/src/api.js
+```
+
+### Journal procedures
+
+| Procedure | Description |
+|---|---|
+| `health` | Check oRPC availability |
+| `journals.list` | Retrieve the authenticated user's journals |
+| `journals.get` | Retrieve a specific journal |
+| `journals.create` | Create a journal entry |
+| `journals.update` | Update a journal entry |
+| `journals.delete` | Delete a journal entry |
+
+oRPC uses Zod schemas for input validation and Better Auth sessions for protected operations.
+
+The existing REST journal endpoints are retained for compatibility.
 
 ---
 
@@ -251,7 +384,7 @@ https://myjournalapp-zgdw.onrender.com/api-docs.json
 
 https://myjournalapp-zgdw.onrender.com/api/health
 
-### API Endpoints
+### REST API Endpoints
 
 | Method | Endpoint | Description | Authentication |
 |---|---|---|---|
@@ -264,9 +397,25 @@ https://myjournalapp-zgdw.onrender.com/api/health
 | PUT | `/api/journals/:id` | Update a journal entry | Yes |
 | DELETE | `/api/journals/:id` | Delete a journal entry | Yes |
 
+### oRPC Endpoint
+
+```text
+POST /rpc/{procedure}
+```
+
+Examples:
+
+```text
+POST /rpc/health
+POST /rpc/journals/list
+POST /rpc/journals/create
+POST /rpc/journals/update
+POST /rpc/journals/delete
+```
+
 Better Auth manages authentication endpoints. The previous custom `/api/auth/register` and `/api/auth/login` endpoints are no longer used.
 
-For detailed journal request bodies, response examples, validation rules, and error codes, see:
+For detailed REST request bodies, response examples, validation rules, and error codes, see:
 
 [`backend/API_DOCUMENTATION.md`](backend/API_DOCUMENTATION.md)
 
@@ -304,7 +453,7 @@ To run containers in the background:
 docker compose up --build -d
 ```
 
-To stop the containers:
+To stop containers:
 
 ```bash
 docker compose down
@@ -375,12 +524,14 @@ Production deployments require the appropriate environment variables, including 
 
 ## 🔮 Future Improvements
 
+- Complete MikroORM and oRPC CRUD verification.
 - Complete Better Auth migration verification and automated test coverage.
 - Verify authentication and session persistence in production.
 - Verify journal synchronization and ownership across offline and online workflows.
 - Complete Google OAuth configuration.
 - Improve synchronization conflict handling.
 - Expand automated frontend and backend testing.
+- Implement additional SEO improvements.
 
 ---
 
@@ -400,5 +551,5 @@ Interested in Full Stack Development and building practical software application
 ---
 
 <p align="center">
-  Built with ❤️ using React, Node.js, Express, Better Auth, and MongoDB.
+  Built with ❤️ using React, Node.js, Express, Better Auth, MikroORM, oRPC, and MongoDB.
 </p>
