@@ -1,12 +1,21 @@
+﻿import { useState } from "react";
+import {
+  BookHeart,
+  Eye,
+  EyeOff,
+  Lock,
+  Mail,
+  User,
+  AtSign,
+} from "lucide-react";
 
-import { useState } from "react";
-import { BookHeart, Eye, EyeOff, Lock, Mail, User } from "lucide-react";
-import { apiRequest } from "./api";
+import { authClient } from "./auth-client";
 import "./Auth.css";
 
 function Auth({ onLogin }) {
   const [isRegister, setIsRegister] = useState(false);
   const [name, setName] = useState("");
+  const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -19,35 +28,47 @@ function Auth({ onLogin }) {
     setLoading(true);
 
     try {
-      const endpoint = isRegister
-        ? "/api/auth/register"
-        : "/api/auth/login";
+      const result = isRegister
+        ? await authClient.signUp.email({
+            name: name.trim(),
+            username: username.trim(),
+            email: email.trim(),
+            password,
+          })
+        : await authClient.signIn.email({
+            email: email.trim(),
+            password,
+          });
 
-      const body = isRegister
-        ? { name, email, password }
-        : { email, password };
+      if (result.error) {
+        throw new Error(result.error.message);
+      }
 
-      const result = await apiRequest(endpoint, {
-        method: "POST",
-        body: JSON.stringify(body),
-      });
-
-      if (isRegister) {
-        setIsRegister(false);
-        setPassword("");
-        setError("Account created! Please log in.");
-      } else {
-        localStorage.setItem("journalToken", result.token);
-        localStorage.setItem(
-          "journalUser",
-          JSON.stringify(result.data)
-        );
-
-        onLogin(result.data);
+      if (result.data?.user) {
+        onLogin?.(result.data.user);
       }
     } catch (err) {
       setError(err.message || "Authentication failed.");
     } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleGoogleLogin() {
+    setError("");
+    setLoading(true);
+
+    try {
+      const result = await authClient.signIn.social({
+        provider: "google",
+        callbackURL: window.location.origin,
+      });
+
+      if (result.error) {
+        throw new Error(result.error.message);
+      }
+    } catch (err) {
+      setError(err.message || "Google sign-in failed.");
       setLoading(false);
     }
   }
@@ -59,12 +80,14 @@ function Auth({ onLogin }) {
           <div className="auth-logo">
             <BookHeart size={28} />
           </div>
+
           <h1>My Journal</h1>
           <p>Your thoughts deserve a beautiful space.</p>
         </div>
 
         <div className="auth-heading">
           <h2>{isRegister ? "Create your account" : "Welcome back!"}</h2>
+
           <p>
             {isRegister
               ? "Start your personal journaling journey."
@@ -74,26 +97,50 @@ function Auth({ onLogin }) {
 
         <form onSubmit={handleSubmit}>
           {isRegister && (
-            <div className="auth-field">
-              <label htmlFor="auth-name">Full name</label>
-              <div className="auth-input">
-                <User size={18} />
-                <input
-                  id="auth-name"
-                  type="text"
-                  placeholder="Your name"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  required
-                />
+            <>
+              <div className="auth-field">
+                <label htmlFor="auth-name">Full name</label>
+
+                <div className="auth-input">
+                  <User size={18} />
+
+                  <input
+                    id="auth-name"
+                    type="text"
+                    placeholder="Your name"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    required
+                  />
+                </div>
               </div>
-            </div>
+
+              <div className="auth-field">
+                <label htmlFor="auth-username">Username</label>
+
+                <div className="auth-input">
+                  <AtSign size={18} />
+
+                  <input
+                    id="auth-username"
+                    type="text"
+                    placeholder="Choose a username"
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    minLength={3}
+                    required
+                  />
+                </div>
+              </div>
+            </>
           )}
 
           <div className="auth-field">
             <label htmlFor="auth-email">Email address</label>
+
             <div className="auth-input">
               <Mail size={18} />
+
               <input
                 id="auth-email"
                 type="email"
@@ -107,8 +154,10 @@ function Auth({ onLogin }) {
 
           <div className="auth-field">
             <label htmlFor="auth-password">Password</label>
+
             <div className="auth-input">
               <Lock size={18} />
+
               <input
                 id="auth-password"
                 type={showPassword ? "text" : "password"}
@@ -118,6 +167,7 @@ function Auth({ onLogin }) {
                 minLength={8}
                 required
               />
+
               <button
                 type="button"
                 className="password-toggle"
@@ -135,7 +185,11 @@ function Auth({ onLogin }) {
             </p>
           )}
 
-          <button className="auth-submit" type="submit" disabled={loading}>
+          <button
+            className="auth-submit"
+            type="submit"
+            disabled={loading}
+          >
             {loading
               ? "Please wait..."
               : isRegister
@@ -146,14 +200,26 @@ function Auth({ onLogin }) {
 
         <div className="auth-switch">
           {isRegister ? "Already have an account?" : "New to My Journal?"}
+
           <button
             type="button"
             onClick={() => {
               setIsRegister(!isRegister);
               setError("");
+              setPassword("");
             }}
           >
             {isRegister ? "Sign In" : "Create Account"}
+          </button>
+        </div>
+
+        <div className="auth-switch">
+          <button
+            type="button"
+            disabled={loading}
+            onClick={handleGoogleLogin}
+          >
+            Continue with Google
           </button>
         </div>
       </div>
