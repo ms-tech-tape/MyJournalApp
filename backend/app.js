@@ -6,6 +6,7 @@ import { RPCHandler } from "@orpc/server/node";
 import { router } from "./rpc/router.js";
 
 import journalRoutes from "./routes/journalRoutes.js";
+import healthRoutes from "./routes/healthRoutes.js";
 import connectDB from "./config/db.js";
 import { getAuth } from "./config/auth.js";
 import { notFound, errorHandler } from "./middleware/errorMiddleware.js";
@@ -44,14 +45,8 @@ app.get("/", (req, res) => {
   });
 });
 
-// Health check
-app.get("/api/health", (req, res) => {
-  res.status(200).json({
-    success: true,
-    status: "Healthy",
-    message: "Backend is working correctly!",
-  });
-});
+// Health monitoring endpoints
+app.use("/api/health", healthRoutes);
 
 // Swagger documentation
 app.get("/api-docs.json", (req, res) => {

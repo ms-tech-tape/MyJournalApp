@@ -108,11 +108,68 @@ const swaggerSpec = {
       },
     },
 
+        // Health monitoring endpoints
     "/api/health": {
       get: {
-        summary: "Check backend health",
+        tags: ["Health"],
+        summary: "Check overall application health",
+        description:
+          "Checks whether the backend is running and MongoDB is connected.",
         responses: {
-          200: { description: "Backend is healthy" },
+          200: {
+            description: "Backend and database are healthy",
+          },
+          503: {
+            description: "Database is unavailable",
+          },
+        },
+      },
+    },
+
+    "/api/health/live": {
+      get: {
+        tags: ["Health"],
+        summary: "Check backend liveness",
+        description:
+          "Checks whether the backend process is running. Does not depend on MongoDB.",
+        responses: {
+          200: {
+            description: "Backend process is alive",
+          },
+        },
+      },
+    },
+
+    "/api/health/ready": {
+      get: {
+        tags: ["Health"],
+        summary: "Check application readiness",
+        description:
+          "Checks whether the application is ready to handle requests by verifying MongoDB connectivity.",
+        responses: {
+          200: {
+            description: "Application is ready",
+          },
+          503: {
+            description: "Application is not ready",
+          },
+        },
+      },
+    },
+
+    "/api/health/database": {
+      get: {
+        tags: ["Health"],
+        summary: "Check database connectivity",
+        description:
+          "Checks MongoDB connectivity using a database ping.",
+        responses: {
+          200: {
+            description: "MongoDB is connected and responding",
+          },
+          503: {
+            description: "MongoDB is unavailable",
+          },
         },
       },
     },
