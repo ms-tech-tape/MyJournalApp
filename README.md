@@ -397,6 +397,43 @@ https://myjournalapp-zgdw.onrender.com/api/health
 | PUT | `/api/journals/:id` | Update a journal entry | Yes |
 | DELETE | `/api/journals/:id` | Delete a journal entry | Yes |
 
+
+### Health Monitoring
+
+My Journal includes four infrastructure health-check endpoints to monitor the backend application and MongoDB database.
+
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/api/health` | Checks the overall health of the backend and database. |
+| GET | `/api/health/live` | Checks whether the backend process is running. |
+| GET | `/api/health/ready` | Checks whether the application is ready to handle requests. |
+| GET | `/api/health/database` | Checks MongoDB database connectivity. |
+
+**Health Check Responses:**
+
+- `200 OK`: The health check is successful.
+- `503 Service Unavailable`: A required service is unavailable.
+
+**Implementation:**
+
+- `backend/controllers/healthController.js` contains the health-check logic.
+- `backend/routes/healthRoutes.js` defines the health-check routes.
+- Health routes are registered in `backend/app.js`.
+- All four endpoints are documented using Swagger and OpenAPI.
+- MongoDB connectivity is verified using the database ping operation.
+
+**Production Health Checks:**
+
+| Endpoint | Production URL |
+|---|---|
+| Overall Health | [Check Health](https://myjournalapp-zgdw.onrender.com/api/health) |
+| Liveness | [Check Liveness](https://myjournalapp-zgdw.onrender.com/api/health/live) |
+| Readiness | [Check Readiness](https://myjournalapp-zgdw.onrender.com/api/health/ready) |
+| Database | [Check Database](https://myjournalapp-zgdw.onrender.com/api/health/database) |
+
+All four production health-check endpoints were tested successfully after deployment.
+
+
 ### oRPC Endpoint
 
 ```text
