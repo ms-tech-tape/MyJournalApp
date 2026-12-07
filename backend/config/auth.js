@@ -1,3 +1,4 @@
+
 import { betterAuth } from "better-auth";
 import { mongodbAdapter } from "@better-auth/mongo-adapter";
 import { username } from "better-auth/plugins";
@@ -21,7 +22,21 @@ export const getAuth = () => {
     }),
 
     secret: process.env.BETTER_AUTH_SECRET,
-    baseURL: process.env.BETTER_AUTH_URL || "http://localhost:5000",
+
+    baseURL:
+      process.env.BETTER_AUTH_URL || "http://localhost:5000",
+
+    // Cross-origin cookie configuration
+    advanced: {
+      defaultCookieAttributes: {
+        sameSite:
+          process.env.NODE_ENV === "production" ? "none" : "lax",
+
+        secure: process.env.NODE_ENV === "production",
+
+        httpOnly: true,
+      },
+    },
 
     user: {
       modelName: "users",
@@ -29,15 +44,18 @@ export const getAuth = () => {
 
     emailAndPassword: {
       enabled: true,
+
       password: {
         hash: async (password) => bcrypt.hash(password, 12),
+
         verify: async ({ hash, password }) =>
           bcrypt.compare(password, hash),
       },
     },
 
     socialProviders:
-      process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET
+      process.env.GOOGLE_CLIENT_ID &&
+      process.env.GOOGLE_CLIENT_SECRET
         ? {
             google: {
               clientId: process.env.GOOGLE_CLIENT_ID,
@@ -57,5 +75,3 @@ export const getAuth = () => {
 
   return authInstance;
 };
-
-
